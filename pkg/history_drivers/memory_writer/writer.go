@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 	"time"
 
 	"github.com/inngest/inngest/pkg/consts"
@@ -12,14 +13,25 @@ import (
 	"github.com/inngest/inngest/pkg/execution/history"
 	"github.com/inngest/inngest/pkg/history_drivers/memory_store"
 	"github.com/inngest/inngest/pkg/logger"
+	"github.com/oklog/ulid/v2"
 )
 
 type WriterOptions struct {
 	DumpToFile bool
+
+	// MaxRuns caps the number of runs retained in the in-memory history
+	// mirror. When the store grows past this value the oldest runs are
+	// evicted. A non-positive value disables eviction (unbounded growth,
+	// the historical default).
+	MaxRuns int
 }
 
 func NewWriter(ctx context.Context, opts WriterOptions) history.Driver {
 	l := logger.StdlibLogger(ctx).With("caller", "memory writer")
+
+	memory_store.Singleton.Mu.Lock()
+	memory_store.Singleton.MaxRuns = opts.MaxRuns
+	memory_store.Singleton.Mu.Unlock()
 
 	w := &writer{
 		store:   memory_store.Singleton,
@@ -45,10 +57,36 @@ func NewWriter(ctx context.Context, opts WriterOptions) history.Driver {
 		l.Error("failed to unmarshal history file", "error", err)
 	}
 
+	// Re-seed insertion order from the loaded snapshot and enforce the
+	// cap so a large on-disk snapshot doesn't immediately blow the
+	// configured budget.
+	memory_store.Singleton.Mu.Lock()
+	memory_store.Singleton.Order = memory_store.Singleton.Order[:0]
+	for id := range memory_store.Singleton.Data {
+		memory_store.Singleton.Order = append(memory_store.Singleton.Order, id)
+	}
+	if opts.MaxRuns > 0 && len(memory_store.Singleton.Order) > opts.MaxRuns {
+		// Sort ascending by ULID (time-ordered) so the oldest are at
+		// the front and get evicted first.
+		sortULIDs(memory_store.Singleton.Order)
+		over := len(memory_store.Singleton.Order) - opts.MaxRuns
+		for i := 0; i < over; i++ {
+			delete(memory_store.Singleton.Data, memory_store.Singleton.Order[i])
+		}
+		memory_store.Singleton.Order = memory_store.Singleton.Order[over:]
+	}
+	memory_store.Singleton.Mu.Unlock()
+
 	humanSize := fmt.Sprintf("%.2fKB", float64(len(file))/1024)
 	l.Info("imported history snapshot", "size", humanSize)
 
 	return w
+}
+
+func sortULIDs(ids []ulid.ULID) {
+	sort.Slice(ids, func(i, j int) bool {
+		return ids[i].Compare(ids[j]) < 0
+	})
 }
 
 type writer struct {
@@ -109,7 +147,7 @@ func (w *writer) writeHistory(
 ) {
 	run := w.store.Data[item.RunID]
 	run.History = append(run.History, item)
-	w.store.Data[item.RunID] = run
+	w.store.SetLocked(item.RunID, run)
 }
 
 func (w *writer) writeWorkflowEnd(
@@ -136,7 +174,7 @@ func (w *writer) writeWorkflowEnd(
 	}
 
 	run.Run.Status = status
-	w.store.Data[item.RunID] = run
+	w.store.SetLocked(item.RunID, run)
 }
 
 func (w *writer) writeWorkflowStart(
@@ -170,7 +208,7 @@ func (w *writer) writeWorkflowStart(
 	run.Run.WorkflowID = item.FunctionID
 	run.Run.WorkspaceID = item.WorkspaceID
 	run.Run.WorkflowVersion = int(item.FunctionVersion)
-	w.store.Data[item.RunID] = run
+	w.store.SetLocked(item.RunID, run)
 }
 
 func timePtr(t time.Time) *time.Time {

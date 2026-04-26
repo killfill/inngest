@@ -120,6 +120,12 @@ func Command() *cli.Command {
 				Name:     "no-ui",
 				Usage:    "Disable the web UI and GraphQL API endpoint",
 			},
+			&cli.IntFlag{
+				Category: "Advanced",
+				Name:     "in-memory-history-max-runs",
+				Value:    0,
+				Usage:    "Cap the number of runs retained in the in-memory history mirror that backs the dashboard. The oldest runs are evicted once the cap is exceeded. Default 0 disables the cap (unbounded growth, the historical behavior). 500 is a reasonable starting point for memory-constrained self-hosted deployments.",
+			},
 		},
 	}
 

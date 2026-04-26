@@ -127,6 +127,7 @@ func action(ctx context.Context, cmd *cli.Command) error {
 		ConnectGatewayHost:      conf.CoreAPI.Addr,
 		ConnectGatewayPort:      connectGatewayPort,
 		EventKeys:               eventKeys,
+		InMemoryHistoryMaxRuns:  localconfig.GetIntValue(cmd, "in-memory-history-max-runs", 0),
 		NoUI:                    localconfig.GetBoolValue(cmd, "no-ui", false),
 		Persist:                 true,
 		PollInterval:            localconfig.GetIntValue(cmd, "poll-interval", devserver.DefaultPollInterval),

@@ -156,6 +156,13 @@ type StartOpts struct {
 
 	// Debug API
 	DebugAPIPort int `json:"debugAPIPort"`
+
+	// InMemoryHistoryMaxRuns caps the number of runs retained in the
+	// in-memory history mirror that backs the dashboard `runs` GraphQL
+	// query. When the cap is exceeded the oldest runs are evicted.
+	// A non-positive value (the zero value) disables eviction so the
+	// store grows unbounded — the historical, opt-in default.
+	InMemoryHistoryMaxRuns int `json:"in_memory_history_max_runs"`
 }
 
 // Create and start a new dev server.  The dev server is used during (surprise surprise)
@@ -474,7 +481,10 @@ func start(ctx context.Context, opts StartOpts) error {
 		return fmt.Errorf("failed to create publisher: %w", err)
 	}
 
-	hmw := memory_writer.NewWriter(ctx, memory_writer.WriterOptions{DumpToFile: false})
+	hmw := memory_writer.NewWriter(ctx, memory_writer.WriterOptions{
+		DumpToFile: false,
+		MaxRuns:    opts.InMemoryHistoryMaxRuns,
+	})
 
 	tp := tracing.NewSqlcTracerProvider(adapter.Q())
 
